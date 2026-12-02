@@ -20,17 +20,21 @@ El panel SHALL ofrecer una acción "Archivar" sobre cada change listado (en Pano
 - **WHEN** el usuario activa "Archivar" sobre un change mientras ya hay una ejecución de archivado en curso para ese mismo change
 - **THEN** el panel ignora la segunda activación hasta que la primera termine
 
-### Requirement: Confirmación cuando hay tareas pendientes
+### Requirement: Confirmación antes de archivar cuando hay tareas pendientes o specs por sincronizar
 
-Si el change tiene `tasks.md` y al menos una tarea sin completar, el panel SHALL pedir confirmación explícita antes de ejecutar el archivado, mostrando cuántas tareas quedan pendientes. Si el usuario confirma, SHALL ejecutar `openspec archive <change> --yes --json` de todas formas (la confirmación ya cubre la advertencia que el comando haría con `--yes`). Si el change no tiene tareas pendientes (o no tiene `tasks.md`), el panel SHALL archivar sin pedir confirmación.
+El panel SHALL pedir confirmación explícita antes de ejecutar el archivado cuando el change tiene `tasks.md` con al menos una tarea sin completar, cuando el change tiene carpeta `specs/` (delta specs por sincronizar), o ambos. El mensaje de confirmación SHALL indicar cuántas tareas quedan pendientes (si aplica) y SHALL advertir que archivar sincroniza las specs automáticamente (si el change tiene delta specs), para que el usuario pueda cancelar y usar "Sincronizar specs" primero si prefiere revisar esa fusión con un agente antes de archivar. Si el usuario confirma, SHALL ejecutar `openspec archive <change> --yes --json` de todas formas. Si el change no tiene tareas pendientes ni delta specs, el panel SHALL archivar sin pedir confirmación.
 
 #### Scenario: Tareas incompletas
-- **WHEN** el usuario activa "Archivar" sobre un change con 2 de 5 tareas completadas
+- **WHEN** el usuario activa "Archivar" sobre un change con 2 de 5 tareas completadas y sin delta specs
 - **THEN** el panel pide confirmación indicando "3 tareas pendientes" antes de ejecutar el archivado
+
+#### Scenario: Delta specs por sincronizar, sin tareas pendientes
+- **WHEN** el usuario activa "Archivar" sobre un change con todas sus tareas completadas pero con carpeta `specs/`
+- **THEN** el panel pide confirmación advirtiendo que archivar sincronizará las specs, antes de ejecutar el archivado
 
 #### Scenario: Cancelar la confirmación
 - **WHEN** el usuario cancela el diálogo de confirmación
-- **THEN** el panel no ejecuta ningún comando y el change sigue sin cambios
+- **THEN** el panel no ejecuta ningún comando, el change sigue sin cambios y sus acciones (incluida "Sincronizar specs") siguen disponibles
 
 ### Requirement: Acción de sincronizar specs
 

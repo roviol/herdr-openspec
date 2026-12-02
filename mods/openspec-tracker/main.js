@@ -3,7 +3,7 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, props, appHome, checking, window, run } from "herdr";
-import { pickActive, sortForOverview, changeStatus, totals, bundleScanner, needsArchiveConfirmation, pendingTasksMessage } from "./model.js";
+import { pickActive, sortForOverview, changeStatus, totals, bundleScanner, needsArchiveConfirmation, archiveConfirmationMessage } from "./model.js";
 
 const MOD = "openspec-tracker";
 const REMOTE_POLL_MS = 5000;
@@ -427,10 +427,11 @@ export default class OpenSpecTracker extends View {
         .child(busy ? "…" : label);
 
     if (this.confirmArchive === c.name) {
-      return h_flex().id(`ost-confirm-${c.name}`).flex_none().gap(6).items_center().text_size(11)
-        .child(div().flex_1().min_w(0).truncate().text_color(t.blocked).child(`¿Archivar con ${pendingTasksMessage(c)}?`))
-        .child(btn(`ost-confirm-yes-${c.name}`, "Confirmar", t.blocked, "Archivar de todas formas", (cx) => this.confirmArchiveYes(cx)))
-        .child(btn(`ost-confirm-no-${c.name}`, "Cancelar", t.dim, "No archivar", (cx) => this.confirmArchiveNo(cx)));
+      return v_flex().id(`ost-confirm-${c.name}`).flex_none().gap(4).text_size(11)
+        .child(div().text_color(t.blocked).child(archiveConfirmationMessage(c)))
+        .child(h_flex().gap(6).items_center()
+          .child(btn(`ost-confirm-yes-${c.name}`, "Confirmar", t.blocked, "Archivar de todas formas", (cx) => this.confirmArchiveYes(cx)))
+          .child(btn(`ost-confirm-no-${c.name}`, "Cancelar", t.dim, "No archivar: usar Sincronizar primero si hace falta", (cx) => this.confirmArchiveNo(cx))));
     }
     const row = h_flex().id(`ost-actions-${c.name}`).flex_none().gap(4).items_center()
       .child(btn(`ost-archive-${c.name}`, "Archivar", t.foreground, "Archivar este change (openspec archive)", (cx) => this.archiveClick(c.name, cx)))

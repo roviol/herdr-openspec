@@ -34,15 +34,33 @@ export function sortForOverview(changes) {
   );
 }
 
-/** Hace falta confirmar antes de archivar: el change tiene tareas y alguna sigue pendiente. */
-export function needsArchiveConfirmation(change) {
+/** El change tiene tareas y alguna sigue pendiente. */
+export function hasPendingTasks(change) {
   return Boolean(change && change.total > 0 && change.done < change.total);
+}
+
+/** El change tiene carpeta `specs/` (delta specs que `openspec archive` sincronizaría). */
+export function hasDeltaSpecs(change) {
+  return Boolean(change?.artifacts?.specs);
+}
+
+/** Hace falta confirmar antes de archivar: hay tareas pendientes o specs por sincronizar. */
+export function needsArchiveConfirmation(change) {
+  return hasPendingTasks(change) || hasDeltaSpecs(change);
 }
 
 /** Mensaje de confirmación con la cantidad de tareas pendientes. */
 export function pendingTasksMessage(change) {
   const pending = Math.max((change?.total ?? 0) - (change?.done ?? 0), 0);
   return `${pending} tarea${pending === 1 ? '' : 's'} pendiente${pending === 1 ? '' : 's'}`;
+}
+
+/** Mensaje completo de confirmación: tareas pendientes y/o aviso de sincronización de specs. */
+export function archiveConfirmationMessage(change) {
+  const parts = [];
+  if (hasPendingTasks(change)) parts.push(`¿Archivar con ${pendingTasksMessage(change)}?`);
+  if (hasDeltaSpecs(change)) parts.push('Archivar sincronizará sus specs automáticamente.');
+  return parts.join(' ') || '¿Archivar este change?';
 }
 
 /** Totales agregados de una lista de changes. */

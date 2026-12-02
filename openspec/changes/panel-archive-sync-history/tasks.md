@@ -38,6 +38,16 @@
 
 ## 6. Verificación manual
 
-- [ ] 6.1 Probar Archivar sobre un change con tareas completas (sin confirmación) y uno con tareas pendientes (con confirmación), en un proyecto local.
+- [x] 6.1 Probar Archivar sobre un change con tareas completas (sin confirmación) y uno con tareas pendientes (con confirmación), en un proyecto local.
 - [ ] 6.2 Probar Sincronizar specs y confirmar que abre una pestaña de agente con `/opsx:sync <change>` y que el panel no escribe nada bajo `openspec/`.
 - [ ] 6.3 Probar la vista Archivados con y sin changes archivados, y confirmar que abrirla no cambia el orden ni el contenido de Panorama/Activo.
+
+## 7. Corrección: confirmar también cuando hay delta specs
+
+Hallazgo de 6.1: un change con tareas completas pero con delta specs se archivaba de una vez
+(`openspec archive` sincroniza las specs como parte del archivado), así que la fila
+desaparecía antes de que el usuario pudiera usar "Sincronizar specs" si lo prefería.
+
+- [x] 7.1 En `model.js`, agregar `hasDeltaSpecs(change)` y `hasPendingTasks(change)`; `needsArchiveConfirmation` SHALL ser verdadero si hay tareas pendientes o delta specs. Agregar `archiveConfirmationMessage(change)` que combina ambos avisos.
+- [x] 7.2 En `main.js`, usar `archiveConfirmationMessage` en la confirmación inline, y aclarar en el botón "Cancelar" que el change sigue disponible para "Sincronizar specs" primero.
+- [x] 7.3 Reinstalar el mod y correr `herdr-app check` de nuevo.
