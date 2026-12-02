@@ -22,7 +22,9 @@ export function defaultDest(env = process.env) {
 
 export function install(dest = defaultDest()) {
   fs.mkdirSync(dest, { recursive: true });
-  const files = fs.readdirSync(MOD_SRC).filter((n) => fs.statSync(path.join(MOD_SRC, n)).isFile());
+  const files = fs
+    .readdirSync(MOD_SRC)
+    .filter((n) => !HERDR_GENERATED(n) && fs.statSync(path.join(MOD_SRC, n)).isFile());
   for (const name of files) fs.copyFileSync(path.join(MOD_SRC, name), path.join(dest, name));
   const removed = [];
   for (const name of fs.readdirSync(dest)) {

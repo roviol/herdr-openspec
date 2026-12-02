@@ -25,7 +25,7 @@ function checkFixture(out) {
   assert.equal(ip.done, 3);
   assert.equal(ip.total, 5);
   assert.equal(ip.percent, 60);
-  assert.deepEqual(ip.artifacts, { proposal: true, design: false, specs: true, tasks: true });
+  assert.deepEqual(ip.artifacts, { proposal: true, design: false, specs: ['x'], tasks: true });
   assert.deepEqual(
     ip.sections.map((s) => [s.title, s.done, s.total]),
     [
