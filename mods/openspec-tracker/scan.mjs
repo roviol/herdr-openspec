@@ -48,10 +48,28 @@ function maxMtime(dir, depth = 0) {
   return max;
 }
 
+// Nombres de capacidad (subcarpetas con spec.md) bajo specs/, o false si no hay ninguna.
+// false (no []) para conservar la semántica truthy/falsy que ya usan hasDeltaSpecs y la UI.
+function deltaSpecNames(dir) {
+  const specsDir = path.join(dir, 'specs');
+  if (!isDir(specsDir)) return false;
+  let entries;
+  try {
+    entries = fs.readdirSync(specsDir, { withFileTypes: true });
+  } catch {
+    return false;
+  }
+  const names = entries
+    .filter((e) => e.isDirectory() && fs.existsSync(path.join(specsDir, e.name, 'spec.md')))
+    .map((e) => e.name)
+    .sort();
+  return names.length ? names : false;
+}
+
 function readChange(dir) {
   const artifacts = {};
   for (const a of ARTIFACTS) {
-    artifacts[a] = a === 'specs' ? isDir(path.join(dir, 'specs')) : fs.existsSync(path.join(dir, `${a}.md`));
+    artifacts[a] = a === 'specs' ? deltaSpecNames(dir) : fs.existsSync(path.join(dir, `${a}.md`));
   }
   let parsed = { sections: [], tasks: [] };
   if (artifacts.tasks) {

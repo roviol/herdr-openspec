@@ -1,3 +1,7 @@
 node_modules/
 *.log
 .DS_Store
+
+# Generados por `herdr-app check`/el runtime de mods dentro de la carpeta del mod.
+mods/*/jsconfig.json
+mods/*/*.d.ts

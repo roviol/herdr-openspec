@@ -44,6 +44,12 @@ export function hasDeltaSpecs(change) {
   return Boolean(change?.artifacts?.specs);
 }
 
+/** Nombres de capacidad de las delta specs del change (`[]` si no tiene ninguna). */
+export function deltaSpecNames(change) {
+  const specs = change?.artifacts?.specs;
+  return Array.isArray(specs) ? specs : [];
+}
+
 /** Hace falta confirmar antes de archivar: hay tareas pendientes o specs por sincronizar. */
 export function needsArchiveConfirmation(change) {
   return hasPendingTasks(change) || hasDeltaSpecs(change);

@@ -1,9 +1,9 @@
 // OpenSpec Tracker: panel de herdr-app que sigue los changes de OpenSpec del pane/space enfocado.
 // Vista "Activo" (tareas del change activo) y vista "Panorama" (avance de todos los changes).
 import { View, div } from "gpui-kit";
-import { v_flex, h_flex, ScrollHandle } from "gpui-base";
+import { v_flex, h_flex, ScrollHandle, InputState, Input } from "gpui-base";
 import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, props, appHome, checking, window, run, knownAgents } from "herdr";
-import { pickActive, sortForOverview, changeStatus, totals, bundleScanner, needsArchiveConfirmation, archiveConfirmationMessage, hasDeltaSpecs } from "./model.js";
+import { pickActive, sortForOverview, changeStatus, totals, bundleScanner, needsArchiveConfirmation, archiveConfirmationMessage, hasDeltaSpecs, deltaSpecNames } from "./model.js";
 
 const MOD = "openspec-tracker";
 const REMOTE_POLL_MS = 5000;
@@ -63,7 +63,16 @@ export default class OpenSpecTracker extends View {
     this.scanSource = null;
     this.busy = {}; // name -> "archiving" mientras corre una acción sobre ese change
     this.confirmArchive = null; // name a la espera de confirmación para archivar
-    this.actionError = null; // { name, message } del último Archivar/Sincronizar fallido
+    this.actionError = null; // { name, message } del último Archivar/Sincronizar/Aplicar/Actualizar fallido
+    this.updatePrompt = null; // name del change con el campo de "Actualizar" abierto
+    this.updateText = ""; // texto tecleado en ese campo
+    this.updateInput = InputState.new({ placeholder: "qué tarea, punto o spec ajustar (opcional)" });
+    this.updateInput.on("change", (_e, cx) => { this.updateText = this.updateInput.value(); cx.notify(); });
+    this.updateInput.on("submit", (_e, cx) => this.confirmUpdate(cx));
+    this.contextOpen = false; // visor de contexto (proposal/design/specs) expandido en Activo
+    this.contextArtifact = null; // "proposal" | "design" | <nombre de capacidad de delta spec>
+    this.contextCache = {}; // `${change}:${artifact}` -> texto leído, o null mientras carga
+    this.contextScroll = ScrollHandle.new();
     this.archivedData = null; // último resultado del escáner de archivados (carga perezosa)
     this.archivedLoading = false;
     this.archivedError = null;
@@ -200,6 +209,8 @@ export default class OpenSpecTracker extends View {
     this.shownName = name;
     this.scrollTo = true;
     this.view = "active";
+    this.contextOpen = false;
+    this.contextArtifact = null;
     cx.notify();
   }
 
@@ -287,10 +298,11 @@ export default class OpenSpecTracker extends View {
     });
   }
 
-  // Abre una pestaña de agente con la tarea de sincronizar: el mod nunca escribe specs.
-  // "task" en tab.new es el primer mensaje del agente (argv); sin argv no llega a nadie, así
-  // que primero hay que resolver qué agente instalado usar (igual que el mod "new-menu").
-  requestSync(name, cx) {
+  // Resuelve qué agente instalado usar (igual que el mod "new-menu") y abre una pestaña nueva
+  // con esa tarea como primer mensaje ("task" en tab.new es el argv del agente; sin argv no
+  // llega a nadie). Usado por Sincronizar, Aplicar y Actualizar: el mod nunca edita artefactos
+  // ni specs por sí mismo, siempre delega en una pestaña de agente nueva.
+  openAgentTab(name, task, slashLabel, cx) {
     const loc = this.loc;
     if (!loc?.cwd) return;
     if (this.actionError?.name === name) this.actionError = null;
@@ -299,17 +311,142 @@ export default class OpenSpecTracker extends View {
       try {
         const agents = await knownAgents({ on: loc.on });
         agent = agents.find((a) => a.installed);
-        if (!agent) error = "No hay un agente instalado para abrir /opsx:sync.";
+        if (!agent) error = `No hay un agente instalado para abrir ${slashLabel}.`;
       } catch (e) {
         error = String(e?.message ?? e);
       }
       if (error) {
         this.actionError = { name, message: error };
       } else {
-        run("tab.new", { name: agent.name, folder: loc.cwd, argv: agent.run, task: `/opsx:sync ${name}`, focus: true });
+        run("tab.new", { name: agent.name, folder: loc.cwd, argv: agent.run, task, focus: true });
       }
       cx.notify();
     });
+  }
+
+  // Abre una pestaña de agente con la tarea de sincronizar: el mod nunca escribe specs.
+  requestSync(name, cx) {
+    this.openAgentTab(name, `/opsx:sync ${name}`, "/opsx:sync", cx);
+  }
+
+  // Abre una pestaña de agente con la tarea de retomar la implementación: el mod nunca
+  // implementa tareas por sí mismo.
+  requestApply(name, cx) {
+    this.openAgentTab(name, `/opsx:apply ${name}`, "/opsx:apply", cx);
+  }
+
+  // ---------- acción: actualizar (ajustar un punto puntual del plan) ----------
+
+  updateClick(name, cx) {
+    this.updatePrompt = name;
+    this.updateText = "";
+    this.updateInput.set_value("");
+    cx.timer.after(50, () => this.updateInput.focus());
+    cx.notify();
+  }
+
+  cancelUpdate(cx) {
+    this.updatePrompt = null;
+    this.updateText = "";
+    this.updateInput.set_value("");
+    cx.notify();
+  }
+
+  confirmUpdate(cx) {
+    const name = this.updatePrompt;
+    if (!name) return;
+    this.updatePrompt = null;
+    const text = this.updateText.trim();
+    this.updateText = "";
+    const task = text ? `/opsx:update ${name} ${text}` : `/opsx:update ${name}`;
+    this.openAgentTab(name, task, "/opsx:update", cx);
+  }
+
+  // ---------- visor de contexto (proposal/design/specs), bajo demanda ----------
+
+  // Artefactos de contexto disponibles para un change, en el orden en que se muestran.
+  contextArtifacts(c) {
+    const list = [];
+    if (c?.artifacts?.proposal) list.push({ id: "proposal", label: "Proposal" });
+    if (c?.artifacts?.design) list.push({ id: "design", label: "Design" });
+    for (const name of deltaSpecNames(c)) list.push({ id: `spec:${name}`, label: name });
+    return list;
+  }
+
+  contextPath(c, artifactId) {
+    const root = this.data?.root;
+    if (!root || !c) return null;
+    const sep = this.data.sep || "/";
+    const base = `${root}${sep}openspec${sep}changes${sep}${c.name}`;
+    if (artifactId === "proposal") return `${base}${sep}proposal.md`;
+    if (artifactId === "design") return `${base}${sep}design.md`;
+    if (artifactId?.startsWith("spec:")) return `${base}${sep}specs${sep}${artifactId.slice(5)}${sep}spec.md`;
+    return null;
+  }
+
+  toggleContext(cx) {
+    this.contextOpen = !this.contextOpen;
+    if (this.contextOpen && !this.contextArtifact) {
+      const first = this.contextArtifacts(this.shown)[0];
+      if (first) this.selectContext(first.id, cx);
+    }
+    cx.notify();
+  }
+
+  // Lee bajo demanda el artefacto elegido y lo cachea por change+artefacto, así cambiar de
+  // artefacto no vuelve a leer el anterior ni, al volver a él, lo relee.
+  selectContext(artifactId, cx) {
+    this.contextArtifact = artifactId;
+    const c = this.shown;
+    const key = `${c.name}:${artifactId}`;
+    if (!(key in this.contextCache)) {
+      this.contextCache = { ...this.contextCache, [key]: null }; // null: cargando
+      const path = this.contextPath(c, artifactId);
+      const on = this.loc?.on;
+      cx.spawn(async (cx) => {
+        let text = null;
+        try {
+          text = path ? await readTextFile(path, { on }) : null;
+        } catch {
+          text = null;
+        }
+        this.contextCache = { ...this.contextCache, [key]: text ?? "(no se pudo leer este archivo)" };
+        cx.notify();
+      });
+    }
+    cx.notify();
+  }
+
+  // Control para expandir/colapsar el visor; si el change no tiene ningún artefacto de
+  // contexto, muestra un aviso en vez de un control inactivo.
+  contextToggleBar(t, c) {
+    const arts = this.contextArtifacts(c);
+    if (!arts.length) return div().flex_none().px(10).py(6).text_size(11).text_color(t.dim).child("Sin proposal, design ni specs para este change.");
+    return div().id("ost-context-toggle").flex_none().px(10).py(6).text_size(11).cursor_pointer()
+      .text_color(this.contextOpen ? t.accent : t.dim).hover((s) => s.bg(t.hover))
+      .on_click((_e, cx) => this.toggleContext(cx))
+      .child(this.contextOpen ? "▾ Ocultar contexto (proposal/design/specs)" : "▸ Ver contexto (proposal/design/specs)");
+  }
+
+  // Capa secundaria de solo lectura: no reduce el espacio de la lista de tareas (vive a un
+  // lado, con su propio scroll), y solo se arma cuando contextOpen es verdadero.
+  contextPanel(t, c) {
+    const arts = this.contextArtifacts(c);
+    const text = this.contextCache[`${c.name}:${this.contextArtifact}`];
+    const lines = typeof text === "string" ? text.replace(/\n$/, "").split("\n").slice(0, 5000) : [];
+    return v_flex().id("ost-context-panel").w(340).flex_none().min_h(0).border_l(1).border_color(t.border)
+      .child(h_flex().flex_none().px(8).py(6).gap(4).flex_wrap().children(arts.map((a) =>
+        div().id(`ost-context-art-${a.id.replace(/[^a-z0-9]/gi, "-")}`).h(20).px(6).flex().items_center().rounded(5).cursor_pointer().text_size(11)
+          .when(this.contextArtifact === a.id, (e) => e.bg(t.selected).text_color(t.foreground))
+          .when(this.contextArtifact !== a.id, (e) => e.text_color(t.dim).hover((s) => s.bg(t.hover)))
+          .on_click((_e, cx) => this.selectContext(a.id, cx))
+          .child(a.label))))
+      .child(div().h(1).flex_none().bg(t.border))
+      .child(div().flex_1().min_h(0).relative()
+        .child(v_flex().id("ost-context-text").absolute().inset_0().overflow_y_scroll().track_scroll(this.contextScroll).p(10)
+          .children(text === null
+            ? [div().text_size(11.5).text_color(t.dim).child("Leyendo…")]
+            : lines.map((l) => div().text_size(11.5).text_color(t.muted).child(l || " ")))));
   }
 
   // ---------- vista Archivados (carga perezosa, separada del escaneo activo) ----------
@@ -465,6 +602,7 @@ export default class OpenSpecTracker extends View {
         .child(row);
     }
     const row = h_flex().id(`ost-actions-${c.name}`).flex_none().gap(4).items_center()
+      .child(btn(`ost-apply-${c.name}`, "Aplicar", t.accent, "Abrir un agente con /opsx:apply para retomar la implementación", (cx) => this.requestApply(c.name, cx)))
       .child(btn(`ost-archive-${c.name}`, "Archivar", t.foreground, "Archivar este change (openspec archive)", (cx) => this.archiveClick(c.name, cx)))
       .child(btn(`ost-sync-${c.name}`, "Sincronizar", t.foreground, "Abrir un agente con /opsx:sync para fusionar las specs", (cx) => this.requestSync(c.name, cx)));
     if (this.actionError?.name === c.name) {
@@ -473,6 +611,22 @@ export default class OpenSpecTracker extends View {
         .child(div().text_size(11).text_color(t.blocked).truncate().child(this.actionError.message));
     }
     return row;
+  }
+
+  // Botón "Actualizar" o, si está abierto, su campo de texto con Confirmar/Cancelar. Solo en
+  // la vista Activo (no en las filas de Panorama): es una acción sobre el change mostrado.
+  updateRow(t, c) {
+    if (this.updatePrompt !== c.name) {
+      return div().id(`ost-update-open-${c.name}`).h(20).px(6).flex().flex_none().items_center().justify_center().rounded(5).text_size(11)
+        .cursor_pointer().text_color(t.foreground).tooltip("Abrir un agente con /opsx:update para ajustar un punto puntual")
+        .hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.updateClick(c.name, cx)).child("Actualizar");
+    }
+    return h_flex().id(`ost-update-${c.name}`).flex_none().gap(6).items_center()
+      .child(Input.new(this.updateInput).flex_1().h(24).px(8).items_center().rounded(5).border_1().border_color(t.accent).bg(t.background).text_size(12))
+      .child(div().id(`ost-update-ok-${c.name}`).h(22).px(8).flex().flex_none().items_center().justify_center().rounded(5).cursor_pointer().text_size(11)
+        .text_color(t.accent).hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.confirmUpdate(cx)).child("Confirmar"))
+      .child(div().id(`ost-update-cancel-${c.name}`).h(22).px(8).flex().flex_none().items_center().justify_center().rounded(5).cursor_pointer().text_size(11)
+        .text_color(t.dim).hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.cancelUpdate(cx)).child("Cancelar"));
   }
 
   activeView(t) {
@@ -495,16 +649,23 @@ export default class OpenSpecTracker extends View {
           .tooltip(pinned ? "Liberar: volver a la selección automática" : "Fijar este change como activo")
           .on_click((_e, cx) => this.togglePin(cx))
           .child(pinned ? "◆ fijado" : auto ? "◇ auto" : "◇ vista")))
-      .child(this.actionRow(t, c));
+      .child(h_flex().gap(6).items_center()
+        .child(this.actionRow(t, c))
+        .child(this.updateRow(t, c)));
 
     if (!c.total) {
       const arts = Object.entries(c.artifacts ?? {});
-      return v_flex().flex_1().min_h(0)
-        .child(head)
-        .child(v_flex().px(12).gap(8)
+      const body = v_flex().flex_1().min_h(0)
+        .child(v_flex().flex_1().min_h(0).px(12).gap(8)
           .child(div().text_color(t.blocked).child("Este change aún no tiene tareas (tasks.md)."))
           .child(h_flex().gap(10).flex_wrap().children(arts.map(([k, v]) =>
-            div().text_size(12).text_color(v ? t.done : t.dim).child(`${v ? "✓" : "○"} ${k}`)))));
+            div().text_size(12).text_color(v ? t.done : t.dim).child(`${v ? "✓" : "○"} ${k}`)))))
+        .child(this.contextToggleBar(t, c));
+      return v_flex().flex_1().min_h(0)
+        .child(head)
+        .child(h_flex().flex_1().min_h(0)
+          .child(body)
+          .when(this.contextOpen, (e) => e.child(this.contextPanel(t, c))));
     }
 
     head.child(h_flex().gap(10).items_center()
@@ -539,7 +700,13 @@ export default class OpenSpecTracker extends View {
       this.scrollTo = false;
       if (nextRow >= 0) this.scroll.scroll_to_item(Math.min(rows.length - 1, nextRow + 2));
     }
-    return v_flex().flex_1().min_h(0).child(head).child(div().h(1).flex_none().bg(t.border)).child(this.scrollArea("ost-tasks", rows));
+    const body = v_flex().flex_1().min_h(0)
+      .child(this.scrollArea("ost-tasks", rows))
+      .child(this.contextToggleBar(t, c));
+    return v_flex().flex_1().min_h(0).child(head).child(div().h(1).flex_none().bg(t.border))
+      .child(h_flex().flex_1().min_h(0)
+        .child(body)
+        .when(this.contextOpen, (e) => e.child(this.contextPanel(t, c))));
   }
 
   overview(t) {
