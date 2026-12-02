@@ -79,7 +79,7 @@ test('install copia el mod tal cual y elimina archivos huérfanos, sin tocar los
   fs.writeFileSync(path.join(dest, 'jsconfig.json'), '{}');
   fs.writeFileSync(path.join(dest, 'gpui-kit.d.ts'), '');
   const { files, removed } = install(dest);
-  assert.deepEqual(files.sort(), ['main.js', 'mod.json', 'model.js', 'parse.mjs', 'scan.mjs']);
+  assert.deepEqual(files.sort(), ['icon.svg', 'main.js', 'mod.json', 'model.js', 'parse.mjs', 'scan.mjs']);
   assert.deepEqual(removed, ['scan.js']);
   assert.ok(fs.existsSync(path.join(dest, 'jsconfig.json')));
   assert.ok(fs.existsSync(path.join(dest, 'gpui-kit.d.ts')));

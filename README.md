@@ -80,15 +80,23 @@ La etiqueta indica cuál de estos casos aplica: **auto** si es el activo automá
 
 Las acciones de la paleta se pueden asignar a teclas en `~/.config/herdr-app/keys.json`. Consulta la guía instalada en `~/.config/herdr-app/AGENTS.md`, sección "Keys", para ver el formato de un comando con argumentos.
 
-### Integrarlo en tu layout (opcional)
+### Botón junto a Files y Changes (opcional)
 
-Si usas un layout personal (por ejemplo `main-plus`, que es una copia de `main`), puedes agregar el panel como un hijo más del stack `panel-body`, junto a Files y Changes:
+Para abrir y cerrar el panel desde la barra de pestañas, como Files y Changes, haz estos tres pasos en un layout personal (por ejemplo `main-plus`, que es una copia de `main`):
 
-```json
-{ "id": "openspec", "type": "block", "content": { "mod": "openspec-tracker", "props": { "view": "active" } } }
-```
+1. Clona el mod de la barra de pestañas: `herdr-app do mod.clone '{"name":"tabs","as":"my-tabs"}'`.
+2. En `mods/my-tabs/main.js`, añade `"openspec"` a la lista de paneles y un botón después del de Changes:
+   ```js
+   const enabled = [...(shared("workspace.panels") ?? ["files", "changes"]), "openspec"];
+   // …
+   .when(enabled.includes("openspec"), el => el.child(panelButton("openspec", "OpenSpec", "mods/openspec-tracker/icon.svg")))
+   ```
+3. En `layouts/<tu-layout>.json`, apunta el bloque `tabs` a `"mod": "my-tabs"` y añade el panel como hijo del stack `panel-body`:
+   ```json
+   { "id": "openspec", "type": "block", "content": { "mod": "openspec-tracker", "props": { "view": "active" } } }
+   ```
 
-Los botones de la barra de pestañas los dibuja el mod shipped `tabs`. Para tener un botón propio tendrías que clonarlo (`herdr-app do mod.clone '{"name":"tabs","as":"my-tabs"}'`) y apuntar tu layout a esa copia.
+Igual que con Files y Changes, Herdr recuerda por space si el panel está abierto. `my-tabs` es una copia tuya: ya no recibe las actualizaciones del mod `tabs` de Herdr.
 
 ## Desarrollo
 
@@ -108,6 +116,7 @@ Estructura (con el formato de herdr.dev/mods):
 | `mods/openspec-tracker/mod.json` | `place`, tamaño del diálogo y entradas de la paleta |
 | `mods/openspec-tracker/scan.mjs` | Escáner en Node: busca la raíz, lista los changes y parsea `tasks.md` |
 | `mods/openspec-tracker/parse.mjs` | Parseo puro de `tasks.md` |
+| `mods/openspec-tracker/icon.svg` | Icono para un botón en la barra de pestañas |
 | `mods/openspec-tracker/model.js` | Change activo, orden del panorama, totales y `bundleScanner` (el script para spaces remotos), todo puro |
 | `RECIPE.md`, `preview.png` | Receta para construir el mod desde cero y captura, para herdr.dev/mods |
 | `scripts/install.js` | Atajo de desarrollo: copia el mod a herdr-app |
