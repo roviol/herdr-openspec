@@ -22,15 +22,21 @@ El panel SHALL ofrecer una acción "Archivar" sobre cada change listado (en Pano
 
 ### Requirement: Confirmación antes de archivar cuando hay tareas pendientes o specs por sincronizar
 
-El panel SHALL pedir confirmación explícita antes de ejecutar el archivado cuando el change tiene `tasks.md` con al menos una tarea sin completar, cuando el change tiene carpeta `specs/` (delta specs por sincronizar), o ambos. El mensaje de confirmación SHALL indicar cuántas tareas quedan pendientes (si aplica) y SHALL advertir que archivar sincroniza las specs automáticamente (si el change tiene delta specs), para que el usuario pueda cancelar y usar "Sincronizar specs" primero si prefiere revisar esa fusión con un agente antes de archivar. Si el usuario confirma, SHALL ejecutar `openspec archive <change> --yes --json` de todas formas. Si el change no tiene tareas pendientes ni delta specs, el panel SHALL archivar sin pedir confirmación.
+El panel SHALL pedir confirmación explícita antes de ejecutar el archivado cuando el change tiene `tasks.md` con al menos una tarea sin completar, cuando el change tiene carpeta `specs/` (delta specs por sincronizar), o ambos. El mensaje de confirmación SHALL indicar cuántas tareas quedan pendientes (si aplica) y SHALL advertir que archivar sincroniza las specs automáticamente (si el change tiene delta specs). Si el usuario confirma, SHALL ejecutar `openspec archive <change> --yes --json` de todas formas. Si el change no tiene tareas pendientes ni delta specs, el panel SHALL archivar sin pedir confirmación.
+
+Cuando el change tiene delta specs, la confirmación SHALL ofrecer, junto a "Confirmar" y "Cancelar", una tercera opción "Sincronizar primero" que cancela el archivado y en su lugar dispara la acción de "Sincronizar specs" (abre la pestaña de agente con `/opsx:sync <change>`). Esto replica, dentro del panel, la misma pregunta que ya hace `/opsx:archive` por consola (ofrecer sincronizar con un agente antes de archivar) en vez de obligar al usuario a acordarse de pulsar "Sincronizar specs" por su cuenta antes de pulsar "Archivar".
 
 #### Scenario: Tareas incompletas
 - **WHEN** el usuario activa "Archivar" sobre un change con 2 de 5 tareas completadas y sin delta specs
-- **THEN** el panel pide confirmación indicando "3 tareas pendientes" antes de ejecutar el archivado
+- **THEN** el panel pide confirmación indicando "3 tareas pendientes" antes de ejecutar el archivado, sin ofrecer "Sincronizar primero"
 
 #### Scenario: Delta specs por sincronizar, sin tareas pendientes
 - **WHEN** el usuario activa "Archivar" sobre un change con todas sus tareas completadas pero con carpeta `specs/`
-- **THEN** el panel pide confirmación advirtiendo que archivar sincronizará las specs, antes de ejecutar el archivado
+- **THEN** el panel pide confirmación advirtiendo que archivar sincronizará las specs, con las opciones "Confirmar", "Sincronizar primero" y "Cancelar"
+
+#### Scenario: Elegir sincronizar primero
+- **WHEN** el usuario pulsa "Sincronizar primero" en la confirmación del change `a`
+- **THEN** el panel no ejecuta el archivado, abre una pestaña de agente con la tarea `/opsx:sync a`, y `a` sigue apareciendo con sus acciones disponibles
 
 #### Scenario: Cancelar la confirmación
 - **WHEN** el usuario cancela el diálogo de confirmación

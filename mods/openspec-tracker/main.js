@@ -2,8 +2,8 @@
 // Vista "Activo" (tareas del change activo) y vista "Panorama" (avance de todos los changes).
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
-import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, props, appHome, checking, window, run } from "herdr";
-import { pickActive, sortForOverview, changeStatus, totals, bundleScanner, needsArchiveConfirmation, archiveConfirmationMessage } from "./model.js";
+import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, props, appHome, checking, window, run, knownAgents } from "herdr";
+import { pickActive, sortForOverview, changeStatus, totals, bundleScanner, needsArchiveConfirmation, archiveConfirmationMessage, hasDeltaSpecs } from "./model.js";
 
 const MOD = "openspec-tracker";
 const REMOTE_POLL_MS = 5000;
@@ -250,6 +250,16 @@ export default class OpenSpecTracker extends View {
     cx.notify();
   }
 
+  // Desde la confirmación: en vez de archivar, cancela y abre el agente de sincronización
+  // (la misma pregunta que /opsx:archive hace por consola, sin que el usuario tenga que
+  // acordarse de pulsar "Sincronizar" por su cuenta antes de "Archivar").
+  confirmArchiveSyncFirst(cx) {
+    const name = this.confirmArchive;
+    this.confirmArchive = null;
+    if (name) this.requestSync(name, cx);
+    else cx.notify();
+  }
+
   runArchive(name, cx) {
     if (this.busy[name]) return;
     this.busy = { ...this.busy, [name]: "archiving" };
@@ -278,11 +288,28 @@ export default class OpenSpecTracker extends View {
   }
 
   // Abre una pestaña de agente con la tarea de sincronizar: el mod nunca escribe specs.
+  // "task" en tab.new es el primer mensaje del agente (argv); sin argv no llega a nadie, así
+  // que primero hay que resolver qué agente instalado usar (igual que el mod "new-menu").
   requestSync(name, cx) {
     const loc = this.loc;
     if (!loc?.cwd) return;
-    run("tab.new", { folder: loc.cwd, task: `/opsx:sync ${name}`, focus: true });
-    cx.notify();
+    if (this.actionError?.name === name) this.actionError = null;
+    cx.spawn(async (cx) => {
+      let agent, error = null;
+      try {
+        const agents = await knownAgents({ on: loc.on });
+        agent = agents.find((a) => a.installed);
+        if (!agent) error = "No hay un agente instalado para abrir /opsx:sync.";
+      } catch (e) {
+        error = String(e?.message ?? e);
+      }
+      if (error) {
+        this.actionError = { name, message: error };
+      } else {
+        run("tab.new", { name: agent.name, folder: loc.cwd, argv: agent.run, task: `/opsx:sync ${name}`, focus: true });
+      }
+      cx.notify();
+    });
   }
 
   // ---------- vista Archivados (carga perezosa, separada del escaneo activo) ----------
@@ -427,11 +454,15 @@ export default class OpenSpecTracker extends View {
         .child(busy ? "…" : label);
 
     if (this.confirmArchive === c.name) {
+      const row = h_flex().gap(6).items_center()
+        .child(btn(`ost-confirm-yes-${c.name}`, "Confirmar", t.blocked, "Archivar de todas formas", (cx) => this.confirmArchiveYes(cx)));
+      if (hasDeltaSpecs(c)) {
+        row.child(btn(`ost-confirm-sync-${c.name}`, "Sincronizar primero", t.accent, "Cancelar el archivado y abrir un agente con /opsx:sync", (cx) => this.confirmArchiveSyncFirst(cx)));
+      }
+      row.child(btn(`ost-confirm-no-${c.name}`, "Cancelar", t.dim, "No archivar", (cx) => this.confirmArchiveNo(cx)));
       return v_flex().id(`ost-confirm-${c.name}`).flex_none().gap(4).text_size(11)
         .child(div().text_color(t.blocked).child(archiveConfirmationMessage(c)))
-        .child(h_flex().gap(6).items_center()
-          .child(btn(`ost-confirm-yes-${c.name}`, "Confirmar", t.blocked, "Archivar de todas formas", (cx) => this.confirmArchiveYes(cx)))
-          .child(btn(`ost-confirm-no-${c.name}`, "Cancelar", t.dim, "No archivar: usar Sincronizar primero si hace falta", (cx) => this.confirmArchiveNo(cx))));
+        .child(row);
     }
     const row = h_flex().id(`ost-actions-${c.name}`).flex_none().gap(4).items_center()
       .child(btn(`ost-archive-${c.name}`, "Archivar", t.foreground, "Archivar este change (openspec archive)", (cx) => this.archiveClick(c.name, cx)))

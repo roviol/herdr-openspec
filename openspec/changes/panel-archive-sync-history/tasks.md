@@ -39,8 +39,8 @@
 ## 6. Verificación manual
 
 - [x] 6.1 Probar Archivar sobre un change con tareas completas (sin confirmación) y uno con tareas pendientes (con confirmación), en un proyecto local.
-- [ ] 6.2 Probar Sincronizar specs y confirmar que abre una pestaña de agente con `/opsx:sync <change>` y que el panel no escribe nada bajo `openspec/`.
-- [ ] 6.3 Probar la vista Archivados con y sin changes archivados, y confirmar que abrirla no cambia el orden ni el contenido de Panorama/Activo.
+- [x] 6.2 Probar Sincronizar specs y confirmar que abre una pestaña de agente con `/opsx:sync <change>` y que el panel no escribe nada bajo `openspec/`.
+- [x] 6.3 Probar la vista Archivados con y sin changes archivados, y confirmar que abrirla no cambia el orden ni el contenido de Panorama/Activo.
 
 ## 7. Corrección: confirmar también cuando hay delta specs
 
@@ -51,3 +51,16 @@ desaparecía antes de que el usuario pudiera usar "Sincronizar specs" si lo pref
 - [x] 7.1 En `model.js`, agregar `hasDeltaSpecs(change)` y `hasPendingTasks(change)`; `needsArchiveConfirmation` SHALL ser verdadero si hay tareas pendientes o delta specs. Agregar `archiveConfirmationMessage(change)` que combina ambos avisos.
 - [x] 7.2 En `main.js`, usar `archiveConfirmationMessage` en la confirmación inline, y aclarar en el botón "Cancelar" que el change sigue disponible para "Sincronizar specs" primero.
 - [x] 7.3 Reinstalar el mod y correr `herdr-app check` de nuevo.
+
+## 8. Corrección: ofrecer sincronizar desde la propia confirmación de archivar
+
+Hallazgo de la sesión anterior: `/opsx:archive` por consola siempre pregunta si conviene
+sincronizar antes de archivar; en el panel esa decisión se podía perder si el usuario no se
+acordaba de pulsar "Sincronizar specs" por su cuenta antes de confirmar "Archivar". Además,
+`requestSync` llamaba a `run("tab.new", {task})` sin `argv`: sin un agente de destino, `task`
+no llega a ningún lado y Herdr abre una terminal vacía en lugar de un agente.
+
+- [x] 8.1 En `main.js`, agregar `confirmArchiveSyncFirst(cx)`: cancela la confirmación y dispara `requestSync` en su lugar.
+- [x] 8.2 En la confirmación inline (`actionRow`), agregar el botón "Sincronizar primero" entre "Confirmar" y "Cancelar", solo cuando `hasDeltaSpecs(c)`.
+- [x] 8.3 Corregir `requestSync` para resolver un agente instalado con `knownAgents({on})` (igual que el mod `new-menu`) y pasarlo como `argv` junto con `task`; si no hay ningún agente instalado, mostrar un error en vez de abrir una terminal vacía.
+- [x] 8.4 Reinstalar el mod, y probar en vivo (clics reales vía `xdotool` sobre la ventana de Herdr): "Archivar" con tareas pendientes y delta specs muestra Confirmar/Sincronizar primero/Cancelar; "Sincronizar primero" cancela el archivado y abre una pestaña "Claude Code" nueva corriendo `/opsx:sync panel-archive-sync-history`, sin escribir en `openspec/`. Se interrumpió esa pestaña de prueba antes de que el agente llegara a tocar las specs principales.
