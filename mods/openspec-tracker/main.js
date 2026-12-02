@@ -2,8 +2,8 @@
 // Vista "Activo" (tareas del change activo) y vista "Panorama" (avance de todos los changes).
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
-import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, props, appHome, checking, window } from "herdr";
-import { pickActive, sortForOverview, changeStatus, totals, bundleScanner } from "./model.js";
+import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, props, appHome, checking, window, run } from "herdr";
+import { pickActive, sortForOverview, changeStatus, totals, bundleScanner, needsArchiveConfirmation, pendingTasksMessage } from "./model.js";
 
 const MOD = "openspec-tracker";
 const REMOTE_POLL_MS = 5000;
@@ -48,7 +48,7 @@ function readPins() {
 export default class OpenSpecTracker extends View {
   init(_props, cx) {
     const p = props() ?? {};
-    this.view = p.view === "overview" || p.view === "active" ? p.view : p.overlay ? "overview" : "active";
+    this.view = p.view === "overview" || p.view === "active" || p.view === "archived" ? p.view : p.overlay ? "overview" : "active";
     this.data = null; // último resultado del escáner
     this.error = null;
     this.loading = false;
@@ -61,6 +61,16 @@ export default class OpenSpecTracker extends View {
     this.scroll = ScrollHandle.new();
     this.pins = readPins();
     this.scanSource = null;
+    this.busy = {}; // name -> "archiving" mientras corre una acción sobre ese change
+    this.confirmArchive = null; // name a la espera de confirmación para archivar
+    this.actionError = null; // { name, message } del último Archivar/Sincronizar fallido
+    this.archivedData = null; // último resultado del escáner de archivados (carga perezosa)
+    this.archivedLoading = false;
+    this.archivedError = null;
+    this.archivedGen = 0;
+    this.archiveScanSource = null;
+    this.archivedShownName = null; // change archivado abierto en detalle
+    this.archivedScroll = ScrollHandle.new();
     if (checking()) return;
     cx.timer.every(REMOTE_POLL_MS, (cx) => {
       if (this.loc?.on && window()?.visible !== false) this.refresh(cx);
@@ -152,6 +162,7 @@ export default class OpenSpecTracker extends View {
 
   async close() {
     this.gen++;
+    this.archivedGen++;
     this.stopWatch();
   }
 
@@ -213,6 +224,126 @@ export default class OpenSpecTracker extends View {
     cx.notify();
   }
 
+  // ---------- acciones: archivar y sincronizar ----------
+
+  // Pide confirmación si hace falta; si no, archiva directamente.
+  archiveClick(name, cx) {
+    if (this.busy[name]) return;
+    const change = this.changes.find((c) => c.name === name);
+    if (change && needsArchiveConfirmation(change)) {
+      this.confirmArchive = name;
+      cx.notify();
+      return;
+    }
+    this.runArchive(name, cx);
+  }
+
+  confirmArchiveYes(cx) {
+    const name = this.confirmArchive;
+    this.confirmArchive = null;
+    if (name) this.runArchive(name, cx);
+    else cx.notify();
+  }
+
+  confirmArchiveNo(cx) {
+    this.confirmArchive = null;
+    cx.notify();
+  }
+
+  runArchive(name, cx) {
+    if (this.busy[name]) return;
+    this.busy = { ...this.busy, [name]: "archiving" };
+    if (this.actionError?.name === name) this.actionError = null;
+    cx.notify();
+    const loc = this.loc;
+    cx.spawn(async (cx) => {
+      let message = null;
+      try {
+        const r = await exec("openspec", ["archive", name, "--yes", "--json"], { cwd: loc?.cwd, on: loc?.on, timeout: 30000 });
+        if (r.code !== 0) message = (r.stderr || r.stdout || `openspec terminó con código ${r.code}`).trim().slice(0, 400);
+      } catch (e) {
+        message = String(e?.message ?? e);
+      }
+      const { [name]: _drop, ...rest } = this.busy;
+      this.busy = rest;
+      if (message) {
+        this.actionError = { name, message };
+      } else {
+        this.actionError = null;
+        if (this.shownName === name) this.shownName = null;
+        this.refresh(cx);
+      }
+      cx.notify();
+    });
+  }
+
+  // Abre una pestaña de agente con la tarea de sincronizar: el mod nunca escribe specs.
+  requestSync(name, cx) {
+    const loc = this.loc;
+    if (!loc?.cwd) return;
+    run("tab.new", { folder: loc.cwd, task: `/opsx:sync ${name}`, focus: true });
+    cx.notify();
+  }
+
+  // ---------- vista Archivados (carga perezosa, separada del escaneo activo) ----------
+
+  refreshArchived(cx) {
+    if (checking() || !this.loc?.cwd) return;
+    const gen = ++this.archivedGen;
+    this.archivedLoading = true;
+    const loc = this.loc;
+    cx.spawn(async (cx) => {
+      let result, error = null;
+      try {
+        result = await this.runArchiveScan(loc);
+      } catch (e) {
+        error = String(e?.message ?? e);
+      }
+      if (gen !== this.archivedGen) return; // respuesta obsoleta
+      this.archivedLoading = false;
+      if (error || result?.error) {
+        this.archivedError = error || result.error;
+      } else {
+        this.archivedError = null;
+        this.archivedData = result;
+      }
+      cx.notify();
+    });
+  }
+
+  async runArchiveScan(loc) {
+    const dir = `${appHome()}/mods/${MOD}`;
+    let r;
+    if (!loc.on) {
+      r = await exec("node", [`${dir}/scan.mjs`, loc.cwd, "--archive"], { timeout: 15000 });
+    } else {
+      if (!this.archiveScanSource) {
+        const [scan, parse] = await Promise.all([readTextFile(`${dir}/scan.mjs`), readTextFile(`${dir}/parse.mjs`)]);
+        if (!scan || !parse) throw new Error(`No se pudo leer scan.mjs o parse.mjs en ${dir}`);
+        this.archiveScanSource = bundleScanner(scan, parse);
+      }
+      r = await exec("node", ["--input-type=module", "-e", this.archiveScanSource, loc.cwd, "--archive"], { on: loc.on, timeout: 20000 });
+    }
+    if (r.code !== 0) throw new Error((r.stderr || r.stdout || `node terminó con código ${r.code}`).trim().slice(0, 400));
+    return JSON.parse(r.stdout);
+  }
+
+  get archivedChanges() {
+    return this.archivedData?.changes ?? [];
+  }
+
+  openView(id, cx) {
+    this.view = id;
+    this.scrollTo = true;
+    if (id === "archived" && !this.archivedData && !this.archivedLoading) this.refreshArchived(cx);
+    cx.notify();
+  }
+
+  showArchived(name, cx) {
+    this.archivedShownName = name;
+    cx.notify();
+  }
+
   // ---------- UI ----------
 
   render(cx) {
@@ -229,7 +360,7 @@ export default class OpenSpecTracker extends View {
       return div().id(`ost-tab-${id}`).h(24).px(9).flex().items_center().rounded(6).cursor_pointer().text_size(12)
         .when(on, (e) => e.bg(t.selected).text_color(t.foreground).font_semibold())
         .when(!on, (e) => e.text_color(t.muted).hover((s) => s.bg(t.hover)))
-        .on_click((_e, cx) => { this.view = id; this.scrollTo = true; cx.notify(); })
+        .on_click((_e, cx) => this.openView(id, cx))
         .child(label);
     };
     const project = this.data?.root ? basename(this.data.root) : this.loc?.cwd ? basename(this.loc.cwd) : "—";
@@ -239,9 +370,10 @@ export default class OpenSpecTracker extends View {
       .child(div().flex_1())
       .child(tab("active", "Activo"))
       .child(tab("overview", "Panorama"))
+      .child(tab("archived", "Archivados"))
       .child(div().id("ost-refresh").w(24).h(24).flex().flex_none().items_center().justify_center().rounded(6).cursor_pointer()
-        .text_color(this.loading ? t.accent : t.muted).hover((s) => s.bg(t.hover)).tooltip("Refrescar")
-        .on_click((_e, cx) => this.refresh(cx))
+        .text_color((this.view === "archived" ? this.archivedLoading : this.loading) ? t.accent : t.muted).hover((s) => s.bg(t.hover)).tooltip("Refrescar")
+        .on_click((_e, cx) => (this.view === "archived" ? this.refreshArchived(cx) : this.refresh(cx)))
         .child("⟳"));
   }
 
@@ -254,11 +386,21 @@ export default class OpenSpecTracker extends View {
   body(t) {
     if (checking()) return this.notice(t, "OpenSpec Tracker", "Vista previa de check.", "muted");
     if (!this.loc?.cwd) return this.notice(t, "Sin carpeta", "Enfoca un terminal o un space con carpeta.", "muted");
+    if (this.view === "archived") return this.archivedBody(t);
     if (this.error && !this.data) return this.notice(t, "No se pudo leer el proyecto", this.error, "blocked");
     if (!this.data) return this.notice(t, "Leyendo proyecto…", this.loc.cwd, "muted");
     if (!this.data.root) return this.notice(t, "No se encontró un proyecto OpenSpec", `Ni ${this.data.tried} ni sus carpetas superiores contienen openspec/.`, "muted");
     if (!this.changes.length) return this.notice(t, "No hay changes pendientes", "openspec/changes/ no tiene changes fuera de archive/.", "muted");
     return this.view === "overview" ? this.overview(t) : this.activeView(t);
+  }
+
+  archivedBody(t) {
+    if (this.archivedError && !this.archivedData) return this.notice(t, "No se pudo leer los archivados", this.archivedError, "blocked");
+    if (!this.archivedData) return this.notice(t, "Leyendo archivados…", this.loc.cwd, "muted");
+    if (!this.archivedData.root) return this.notice(t, "No se encontró un proyecto OpenSpec", `Ni ${this.archivedData.tried} ni sus carpetas superiores contienen openspec/.`, "muted");
+    if (!this.archivedChanges.length) return this.notice(t, "No hay changes archivados", "openspec/changes/archive/ no existe o está vacía.", "muted");
+    const shown = this.archivedShownName && this.archivedChanges.find((c) => c.name === this.archivedShownName);
+    return shown ? this.archivedDetail(t, shown) : this.archivedList(t);
   }
 
   bar(t, done, total, height = 6) {
@@ -268,9 +410,37 @@ export default class OpenSpecTracker extends View {
   }
 
   // Lista desplazable que ocupa el resto del panel.
-  scrollArea(id, rows) {
+  scrollArea(id, rows, scroll = this.scroll) {
     return div().flex_1().min_h(0).relative()
-      .child(v_flex().id(id).absolute().inset_0().overflow_y_scroll().track_scroll(this.scroll).px(8).pb(10).children(rows));
+      .child(v_flex().id(id).absolute().inset_0().overflow_y_scroll().track_scroll(scroll).px(8).pb(10).children(rows));
+  }
+
+  // Controles de Archivar/Sincronizar para un change, más la confirmación inline y el error de
+  // la última acción fallida sobre ese mismo change. Usado en Panorama y en el header de Activo.
+  actionRow(t, c, { stop } = {}) {
+    const busy = this.busy[c.name];
+    const btn = (id, label, color, tooltip, onClick) =>
+      div().id(id).h(20).px(6).flex().flex_none().items_center().justify_center().rounded(5).text_size(11)
+        .cursor_pointer().text_color(busy ? t.dim : color).tooltip(tooltip)
+        .when(!busy, (e) => e.hover((s) => s.bg(t.hover)))
+        .on_click((e, cx) => { if (stop) cx.stop_propagation(); if (!busy) onClick(cx); })
+        .child(busy ? "…" : label);
+
+    if (this.confirmArchive === c.name) {
+      return h_flex().id(`ost-confirm-${c.name}`).flex_none().gap(6).items_center().text_size(11)
+        .child(div().flex_1().min_w(0).truncate().text_color(t.blocked).child(`¿Archivar con ${pendingTasksMessage(c)}?`))
+        .child(btn(`ost-confirm-yes-${c.name}`, "Confirmar", t.blocked, "Archivar de todas formas", (cx) => this.confirmArchiveYes(cx)))
+        .child(btn(`ost-confirm-no-${c.name}`, "Cancelar", t.dim, "No archivar", (cx) => this.confirmArchiveNo(cx)));
+    }
+    const row = h_flex().id(`ost-actions-${c.name}`).flex_none().gap(4).items_center()
+      .child(btn(`ost-archive-${c.name}`, "Archivar", t.foreground, "Archivar este change (openspec archive)", (cx) => this.archiveClick(c.name, cx)))
+      .child(btn(`ost-sync-${c.name}`, "Sincronizar", t.foreground, "Abrir un agente con /opsx:sync para fusionar las specs", (cx) => this.requestSync(c.name, cx)));
+    if (this.actionError?.name === c.name) {
+      return v_flex().gap(2)
+        .child(row)
+        .child(div().text_size(11).text_color(t.blocked).truncate().child(this.actionError.message));
+    }
+    return row;
   }
 
   activeView(t) {
@@ -292,7 +462,8 @@ export default class OpenSpecTracker extends View {
           .when(!pinned, (e) => e.text_color(t.dim).hover((s) => s.bg(t.hover)))
           .tooltip(pinned ? "Liberar: volver a la selección automática" : "Fijar este change como activo")
           .on_click((_e, cx) => this.togglePin(cx))
-          .child(pinned ? "◆ fijado" : auto ? "◇ auto" : "◇ vista")));
+          .child(pinned ? "◆ fijado" : auto ? "◇ auto" : "◇ vista")))
+      .child(this.actionRow(t, c));
 
     if (!c.total) {
       const arts = Object.entries(c.artifacts ?? {});
@@ -363,9 +534,62 @@ export default class OpenSpecTracker extends View {
         .child(h_flex().pl(16).gap(10).items_center()
           .child(div().flex_1().child(c.total ? this.bar(t, c.done, c.total, 4) : div().h(4)))
           .child(div().flex_none().w(52).text_size(11).text_color(t.muted).child(c.total ? `${c.done}/${c.total}` : "—"))
-          .child(div().flex_none().w(32).text_size(11).text_color(t.muted).child(c.total ? `${pct(c.done, c.total)}%` : "")));
+          .child(div().flex_none().w(32).text_size(11).text_color(t.muted).child(c.total ? `${pct(c.done, c.total)}%` : "")))
+        .child(div().pl(16).child(this.actionRow(t, c, { stop: true })));
     });
     rows.push(div().flex_none().pt(8).px(8).text_size(11).text_color(t.dim).child("● activo · clic para ver sus tareas"));
     return v_flex().flex_1().min_h(0).child(head).child(div().h(1).flex_none().bg(t.border)).child(this.scrollArea("ost-changes", rows));
+  }
+
+  // ---------- vista Archivados: lista y detalle, ambos de solo lectura ----------
+
+  archivedList(t) {
+    const list = this.archivedChanges;
+    const head = v_flex().flex_none().px(12).pt(10).pb(10)
+      .child(div().font_semibold().child(`${list.length} change${list.length === 1 ? "" : "s"} archivado${list.length === 1 ? "" : "s"}`));
+
+    const rows = list.map((c) =>
+      v_flex().id(`ost-arch-${c.name}`).flex_none().px(8).py(7).gap(5).rounded(7).cursor_pointer()
+        .hover((s) => s.bg(t.hover))
+        .on_click((_e, cx) => this.showArchived(c.name, cx))
+        .child(div().min_w(0).truncate().text_size(12.5).child(c.name))
+        .child(h_flex().gap(10).items_center()
+          .child(div().flex_1().child(c.total ? this.bar(t, c.done, c.total, 4) : div().h(4)))
+          .child(div().flex_none().w(52).text_size(11).text_color(t.muted).child(c.total ? `${c.done}/${c.total}` : "—"))
+          .child(div().flex_none().w(32).text_size(11).text_color(t.muted).child(c.total ? `${pct(c.done, c.total)}%` : ""))));
+    rows.push(div().flex_none().pt(8).px(8).text_size(11).text_color(t.dim).child("solo lectura · clic para ver sus tareas"));
+    return v_flex().flex_1().min_h(0).child(head).child(div().h(1).flex_none().bg(t.border)).child(this.scrollArea("ost-archived", rows, this.archivedScroll));
+  }
+
+  archivedDetail(t, c) {
+    const head = v_flex().flex_none().px(12).pt(10).pb(8).gap(6)
+      .child(h_flex().gap(4).items_center()
+        .child(div().id("ost-arch-back").h(22).px(7).flex().flex_none().items_center().rounded(5).cursor_pointer().text_size(11)
+          .text_color(t.dim).hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.showArchived(null, cx)).child("‹ Archivados"))
+        .child(div().flex_1().min_w(0).truncate().font_semibold().child(c.name)));
+    if (c.total) {
+      head.child(h_flex().gap(10).items_center()
+        .child(div().flex_1().child(this.bar(t, c.done, c.total)))
+        .child(div().flex_none().text_size(12).font_semibold().child(`${c.done}/${c.total}`))
+        .child(div().flex_none().w(36).text_size(12).text_color(t.muted).child(`${pct(c.done, c.total)}%`)));
+    }
+    if (!c.total) {
+      const arts = Object.entries(c.artifacts ?? {});
+      return v_flex().flex_1().min_h(0).child(head)
+        .child(h_flex().px(12).gap(10).flex_wrap().children(arts.map(([k, v]) =>
+          div().text_size(12).text_color(v ? t.done : t.dim).child(`${v ? "✓" : "○"} ${k}`))));
+    }
+    const rows = [];
+    c.sections.forEach((s, si) => {
+      rows.push(h_flex().id(`ost-arch-sec-${si}`).flex_none().pt(si ? 12 : 4).pb(4).px(4).gap(8).items_center()
+        .child(div().flex_1().min_w(0).truncate().text_size(12).font_semibold().child(s.title || "(sin sección)"))
+        .child(div().flex_none().text_size(11).text_color(t.dim).child(`${s.done}/${s.total}`)));
+      s.tasks.forEach((task, ti) => {
+        rows.push(h_flex().id(`ost-arch-t-${si}-${ti}`).flex_none().py(3).pr(4).pl(8 + Math.min(task.indent, 8) * 6).gap(8).items_start()
+          .child(div().flex_none().w(14).text_size(12).text_color(task.done ? t.done : t.dim).child(task.done ? "✓" : "○"))
+          .child(div().flex_1().min_w(0).text_size(12).when(task.done, (e) => e.text_color(t.muted)).child(task.text)));
+      });
+    });
+    return v_flex().flex_1().min_h(0).child(head).child(div().h(1).flex_none().bg(t.border)).child(this.scrollArea("ost-archived-tasks", rows, this.archivedScroll));
   }
 }

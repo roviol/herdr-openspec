@@ -34,6 +34,17 @@ export function sortForOverview(changes) {
   );
 }
 
+/** Hace falta confirmar antes de archivar: el change tiene tareas y alguna sigue pendiente. */
+export function needsArchiveConfirmation(change) {
+  return Boolean(change && change.total > 0 && change.done < change.total);
+}
+
+/** Mensaje de confirmación con la cantidad de tareas pendientes. */
+export function pendingTasksMessage(change) {
+  const pending = Math.max((change?.total ?? 0) - (change?.done ?? 0), 0);
+  return `${pending} tarea${pending === 1 ? '' : 's'} pendiente${pending === 1 ? '' : 's'}`;
+}
+
 /** Totales agregados de una lista de changes. */
 export function totals(changes) {
   let done = 0;

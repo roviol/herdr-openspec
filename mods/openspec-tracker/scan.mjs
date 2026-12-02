@@ -96,7 +96,25 @@ export function scan(start) {
   return { root, changesDir, sep: path.sep, changes };
 }
 
-// Con `node -e código <cwd>` el cwd llega en argv[1]; con `node scan.js <cwd>`, en argv[2].
+/** Igual que scan, pero solo lee openspec/changes/archive/, más reciente primero. Solo lectura. */
+export function scanArchive(start) {
+  const root = findRoot(start);
+  if (!root) return { root: null, tried: path.resolve(start), changes: [] };
+  const archiveDir = path.join(root, 'openspec', 'changes', 'archive');
+  let entries = [];
+  try {
+    entries = fs.readdirSync(archiveDir, { withFileTypes: true });
+  } catch {
+    /* sin archivados */
+  }
+  const changes = entries
+    .filter((e) => e.isDirectory() && !e.name.startsWith('.'))
+    .map((e) => readChange(path.join(archiveDir, e.name)))
+    .sort((a, b) => b.mtime - a.mtime);
+  return { root, archiveDir, sep: path.sep, changes };
+}
+
+// Con `node -e código <cwd> [--archive]` el cwd llega en argv[1]; con `node scan.js <cwd> [--archive]`, en argv[2].
 const evaluated = process.execArgv.some((a) => a === '-e' || a === '--eval' || a.startsWith('--eval='));
 const isMain =
   evaluated ||
@@ -111,8 +129,10 @@ const isMain =
 if (isMain) {
   let out;
   try {
-    const start = (evaluated ? process.argv[1] : process.argv[2]) || process.cwd();
-    out = scan(start);
+    const args = evaluated ? process.argv.slice(1) : process.argv.slice(2);
+    const archive = args.includes('--archive');
+    const start = args.find((a) => a !== '--archive') || process.cwd();
+    out = archive ? scanArchive(start) : scan(start);
   } catch (e) {
     out = { error: String(e && e.message ? e.message : e) };
   }
