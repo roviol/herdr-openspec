@@ -15,4 +15,4 @@
 ## 3. Verificación y entrega
 
 - [x] 3.1 Reinstalar, pasar `herdr-app check` y comprobar con una captura que el panel sigue funcionando
-- [ ] 3.2 Hacer commit, crear el repo público `roviol/herdr-openspec`, hacer push y añadir el topic `herdr-mod`
+- [x] 3.2 Hacer commit, crear el repo público `roviol/herdr-openspec`, hacer push y añadir el topic `herdr-mod`
