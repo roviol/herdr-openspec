@@ -44,3 +44,15 @@ export function totals(changes) {
   }
   return { done, total };
 }
+
+const PARSE_IMPORT_RE = /^import\s*\{[^}]*\}\s*from\s*['"]\.\/parse\.mjs['"];?[ \t]*$/m;
+
+/**
+ * Script autocontenido para `node --input-type=module -e` (spaces remotos): el contenido de
+ * parse.mjs, sin sus `export`, en lugar del import del escáner.
+ */
+export function bundleScanner(scan, parse) {
+  if (!PARSE_IMPORT_RE.test(scan)) throw new Error("scan.mjs no importa ./parse.mjs como se esperaba");
+  const inlined = String(parse).replace(/^export\s+/gm, "");
+  return scan.replace(PARSE_IMPORT_RE, () => `// --- parse.mjs ---\n${inlined}\n// --- fin parse.mjs ---`);
+}

@@ -15,11 +15,27 @@ Mod de **herdr-app** (la app de escritorio de Herdr) que agrega un panel nativo 
 
 ## Instalación
 
+### Con tu agente (forma estándar de Herdr)
+
+Pídele a tu agente dentro de Herdr:
+
+> Read ~/.config/herdr-app/AGENTS.md, then add this mod: https://github.com/roviol/herdr-openspec
+
+El agente lee [`RECIPE.md`](RECIPE.md), copia `mods/openspec-tracker/` a `~/.config/herdr-app/mods/` y ejecuta `herdr-app check`. No hay paso de build: la carpeta funciona copiada tal cual. La guía de Herdr le pide al agente que te avise de que el mod ejecuta `node` y lee carpetas de proyecto (solo lectura).
+
+### Desde un clon del repo
+
 ```sh
+git clone https://github.com/roviol/herdr-openspec
+cd herdr-openspec
 node scripts/install.js        # o: npm run install-mod
 ```
 
-El script copia `mod/` a `~/.config/herdr-app/mods/openspec-tracker/` (o a `$HERDR_APP_HOME/mods/...` si la variable está definida). Herdr carga el mod en caliente, sin reiniciar. Para comprobar que funciona:
+El script copia `mods/openspec-tracker/` sin modificarla a `~/.config/herdr-app/mods/openspec-tracker/` (o a `$HERDR_APP_HOME/mods/...` si la variable está definida) y borra los archivos de versiones anteriores que ya no forman parte del mod. Herdr carga el mod en caliente, sin reiniciar.
+
+### Comprobar
+
+
 
 ```sh
 herdr-app check ~/.config/herdr-app/mods/openspec-tracker
@@ -77,21 +93,23 @@ Los botones de la barra de pestañas los dibuja el mod shipped `tabs`. Para tene
 ## Desarrollo
 
 ```sh
-npm test                          # tests (node --test)
-node mod/scan.js <carpeta>        # ejecuta el escáner y muestra su JSON
-node scripts/install.js           # reinstala: Herdr recarga el mod al instante
+npm test                                          # tests (node --test)
+node mods/openspec-tracker/scan.mjs <carpeta>     # ejecuta el escáner y muestra su JSON
+node scripts/install.js                           # reinstala: Herdr recarga el mod al instante
 herdr-app check ~/.config/herdr-app/mods/openspec-tracker
-herdr-app shot /tmp/panel.png     # captura de la ventana para revisar la UI
+herdr-app shot /tmp/panel.png                     # captura de la ventana para revisar la UI
 ```
 
-Estructura:
+Estructura (con el formato de herdr.dev/mods):
 
 | Archivo | Rol |
 |---|---|
-| `mod/main.js` | Vista gpui-kit: ubicación, escaneo, observación de archivos y las dos vistas |
-| `mod/mod.json` | `place`, tamaño del diálogo y entradas de la paleta |
-| `mod/scan.js` | Escáner en Node: busca la raíz, lista los changes y parsea `tasks.md`. Se instala como `scan.mjs` empaquetado |
-| `mod/parse.js` | Parseo puro de `tasks.md` |
-| `mod/model.js` | Change activo, orden del panorama y totales (puro) |
-| `scripts/install.js` | Copia el mod a herdr-app y empaqueta el escáner |
+| `mods/openspec-tracker/main.js` | Vista gpui-kit: ubicación, escaneo, observación de archivos y las dos vistas |
+| `mods/openspec-tracker/mod.json` | `place`, tamaño del diálogo y entradas de la paleta |
+| `mods/openspec-tracker/scan.mjs` | Escáner en Node: busca la raíz, lista los changes y parsea `tasks.md` |
+| `mods/openspec-tracker/parse.mjs` | Parseo puro de `tasks.md` |
+| `mods/openspec-tracker/model.js` | Change activo, orden del panorama, totales y `bundleScanner` (el script para spaces remotos), todo puro |
+| `RECIPE.md`, `preview.png` | Receta para construir el mod desde cero y captura, para herdr.dev/mods |
+| `scripts/install.js` | Atajo de desarrollo: copia el mod a herdr-app |
 | `test/` | Tests y fixtures |
+| `openspec/` | Specs y changes de este propio proyecto |

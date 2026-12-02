@@ -1,11 +1,12 @@
-// Escáner de proyectos OpenSpec para el mod de herdr-app. Se ejecuta con Node en la máquina del space:
-//   node scan.js <cwd>
-//   node --input-type=module -e "<código empaquetado>" <cwd>
+// Escáner de proyectos OpenSpec para el mod de herdr-app. Se ejecuta con Node en la máquina del space
+// (.mjs: ESM sin necesidad de package.json, funciona copiado tal cual):
+//   node scan.mjs <cwd>
+//   node --input-type=module -e "<bundle armado por main.js>" <cwd>
 // Escribe un único JSON en stdout y siempre termina con código 0. Solo lectura.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseTasks, percent } from './parse.js';
+import { parseTasks, percent } from './parse.mjs';
 
 const ARTIFACTS = ['proposal', 'design', 'specs', 'tasks'];
 

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseTasks } from '../mod/parse.js';
-import { pickActive, sortForOverview, changeStatus, totals } from '../mod/model.js';
+import { parseTasks } from '../mods/openspec-tracker/parse.mjs';
+import { pickActive, sortForOverview, changeStatus, totals } from '../mods/openspec-tracker/model.js';
 
 test('parseTasks cuenta checkboxes y agrupa por sección', () => {
   const md = ['## 1. Setup', '- [x] 1.1 a', '- [ ] 1.2 b', '## 2. Core', '- [X] 2.1 c', '* [ ] 2.2 d', '+ [ ] 2.3 e'].join('\n');

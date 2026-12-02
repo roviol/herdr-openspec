@@ -5,14 +5,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { scan } from '../mod/scan.js';
-import { bundleScan, install } from '../scripts/install.js';
+import { scan } from '../mods/openspec-tracker/scan.mjs';
+import { bundleScanner } from '../mods/openspec-tracker/model.js';
+import { install, MOD_SRC } from '../scripts/install.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const repo = path.resolve(here, '..');
 const project = path.join(here, 'fixtures', 'project');
 const deep = path.join(project, 'src', 'deep');
 const diskRoot = path.parse(here).root;
+const read = (f) => fs.readFileSync(path.join(MOD_SRC, f), 'utf8');
 
 function checkFixture(out) {
   assert.equal(out.root, project);
@@ -37,6 +38,8 @@ function checkFixture(out) {
   assert.ok(nt.mtime > 0);
 }
 
+const tmpDir = (prefix) => fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+
 test('scan sube hasta openspec/, excluye archive y parsea tareas', () => {
   checkFixture(scan(deep));
 });
@@ -47,27 +50,39 @@ test('scan sin proyecto devuelve root null y la ruta evaluada', () => {
   assert.equal(out.tried, path.resolve(diskRoot));
 });
 
-test('scan.js ejecutado con node escribe JSON', () => {
-  const r = spawnSync(process.execPath, [path.join(repo, 'mod', 'scan.js'), deep], { encoding: 'utf8' });
+test('la carpeta del mod copiada tal cual (sin package.json) ejecuta scan.mjs', () => {
+  const dest = tmpDir('ost-copy-');
+  fs.cpSync(MOD_SRC, dest, { recursive: true });
+  assert.ok(!fs.existsSync(path.join(dest, 'package.json')));
+  const r = spawnSync(process.execPath, [path.join(dest, 'scan.mjs'), deep], { encoding: 'utf8', cwd: dest });
   assert.equal(r.status, 0, r.stderr);
   checkFixture(JSON.parse(r.stdout));
+  fs.rmSync(dest, { recursive: true, force: true });
 });
 
-test('scan.js empaquetado funciona con node --input-type=module -e', () => {
-  const code = bundleScan();
-  assert.ok(!/from ['"]\.\/parse\.js/.test(code));
+test('bundleScanner arma un script autocontenido para node -e (spaces remotos)', () => {
+  const code = bundleScanner(read('scan.mjs'), read('parse.mjs'));
+  assert.ok(!/from ['"]\.\/parse\.mjs/.test(code));
   assert.ok(code.length < 16000, `bundle demasiado grande: ${code.length}`);
-  const r = spawnSync(process.execPath, ['--input-type=module', '-e', code, deep], { encoding: 'utf8' });
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', code, deep], { encoding: 'utf8', cwd: diskRoot });
   assert.equal(r.status, 0, r.stderr);
   checkFixture(JSON.parse(r.stdout));
 });
 
-test('install copia el mod con scan.js empaquetado', () => {
-  const dest = fs.mkdtempSync(path.join(os.tmpdir(), 'ost-mod-'));
-  const files = install(dest);
-  for (const f of ['main.js', 'mod.json', 'model.js', 'parse.js', 'scan.mjs']) assert.ok(files.includes(f), f);
-  const r = spawnSync(process.execPath, [path.join(dest, 'scan.mjs'), deep], { encoding: 'utf8' });
-  assert.equal(r.status, 0, r.stderr);
-  checkFixture(JSON.parse(r.stdout));
+test('bundleScanner falla de forma explícita si el import cambió', () => {
+  assert.throws(() => bundleScanner('// sin import', 'export const x = 1;'), /no importa \.\/parse\.mjs/);
+});
+
+test('install copia el mod tal cual y elimina archivos huérfanos, sin tocar los de Herdr', () => {
+  const dest = tmpDir('ost-mod-');
+  fs.writeFileSync(path.join(dest, 'scan.js'), 'viejo');
+  fs.writeFileSync(path.join(dest, 'jsconfig.json'), '{}');
+  fs.writeFileSync(path.join(dest, 'gpui-kit.d.ts'), '');
+  const { files, removed } = install(dest);
+  assert.deepEqual(files.sort(), ['main.js', 'mod.json', 'model.js', 'parse.mjs', 'scan.mjs']);
+  assert.deepEqual(removed, ['scan.js']);
+  assert.ok(fs.existsSync(path.join(dest, 'jsconfig.json')));
+  assert.ok(fs.existsSync(path.join(dest, 'gpui-kit.d.ts')));
+  for (const f of files) assert.equal(fs.readFileSync(path.join(dest, f), 'utf8'), read(f), f);
   fs.rmSync(dest, { recursive: true, force: true });
 });

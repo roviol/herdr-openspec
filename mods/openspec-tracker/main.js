@@ -3,7 +3,7 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, props, appHome, checking, window } from "herdr";
-import { pickActive, sortForOverview, changeStatus, totals } from "./model.js";
+import { pickActive, sortForOverview, changeStatus, totals, bundleScanner } from "./model.js";
 
 const MOD = "openspec-tracker";
 const REMOTE_POLL_MS = 5000;
@@ -106,13 +106,17 @@ export default class OpenSpecTracker extends View {
   }
 
   async runScan(loc) {
-    const script = `${appHome()}/mods/${MOD}/scan.mjs`;
+    const dir = `${appHome()}/mods/${MOD}`;
     let r;
     if (!loc.on) {
-      r = await exec("node", [script, loc.cwd], { timeout: 15000 });
+      r = await exec("node", [`${dir}/scan.mjs`, loc.cwd], { timeout: 15000 });
     } else {
-      this.scanSource ??= await readTextFile(script);
-      if (!this.scanSource) throw new Error(`No se pudo leer ${script}`);
+      // Remoto: el script viaja con -e, así que se arma autocontenido (scan.mjs + parse.mjs).
+      if (!this.scanSource) {
+        const [scan, parse] = await Promise.all([readTextFile(`${dir}/scan.mjs`), readTextFile(`${dir}/parse.mjs`)]);
+        if (!scan || !parse) throw new Error(`No se pudo leer scan.mjs o parse.mjs en ${dir}`);
+        this.scanSource = bundleScanner(scan, parse);
+      }
       r = await exec("node", ["--input-type=module", "-e", this.scanSource, loc.cwd], { on: loc.on, timeout: 20000 });
     }
     if (r.code !== 0) throw new Error((r.stderr || r.stdout || `node terminó con código ${r.code}`).trim().slice(0, 400));
