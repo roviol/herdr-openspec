@@ -1,0 +1,31 @@
+{
+  "place": "none",
+  "title": "OpenSpec",
+  "overlay": {
+    "kind": "dialog",
+    "width": 620,
+    "height": 460
+  },
+  "palette": [
+    {
+      "title": "OpenSpec: seguimiento del change activo",
+      "command": "pane.split",
+      "args": {
+        "direction": "right",
+        "mod": "openspec-tracker",
+        "props": {
+          "view": "active"
+        }
+      },
+      "words": "openspec tareas tasks change seguimiento tracker"
+    },
+    {
+      "title": "OpenSpec: panorama de changes",
+      "command": "mod.open",
+      "args": {
+        "name": "openspec-tracker"
+      },
+      "words": "openspec changes progreso avance panorama overview"
+    }
+  ]
+}

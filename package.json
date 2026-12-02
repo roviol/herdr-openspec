@@ -1,0 +1,15 @@
+{
+  "name": "herdr-openspec-tracker",
+  "version": "0.2.0",
+  "description": "Mod de herdr-app: panel de seguimiento de changes y tareas de OpenSpec",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "node --test test/",
+    "install-mod": "node scripts/install.js"
+  },
+  "license": "MIT"
+}
