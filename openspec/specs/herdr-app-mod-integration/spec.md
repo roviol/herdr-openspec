@@ -62,12 +62,21 @@ Cuando la raíz es local, el panel SHALL volver a escanear y redibujarse cada ve
 - **WHEN** el foco pasa a un proyecto distinto
 - **THEN** el observador anterior se cancela y se inicia uno nuevo sobre la nueva raíz
 
-### Requirement: Solo lectura sobre OpenSpec
-El mod MUST NOT modificar ningún archivo bajo `openspec/`. Su único estado persistente SHALL guardarse en el `localStorage` del mod.
+### Requirement: Solo lectura sobre OpenSpec, salvo acciones explícitas
+
+El mod MUST NOT modificar ningún archivo bajo `openspec/` por sí mismo. Las únicas excepciones SHALL ser las acciones "Archivar" y "Sincronizar specs" descritas por `change-panel-actions`, y solo cuando el usuario las activa explícitamente: Archivar delega el escrito en el comando `openspec archive`, y Sincronizar delega la fusión en una pestaña de agente, nunca en código del mod. Fuera de esas dos acciones, el único estado persistente del mod SHALL seguir siendo el `localStorage` del mod.
 
 #### Scenario: Uso normal
-- **WHEN** el usuario navega, fija changes y cierra el panel
+- **WHEN** el usuario navega, fija changes y cierra el panel sin usar Archivar ni Sincronizar
 - **THEN** ningún archivo de `openspec/` cambia
+
+#### Scenario: Archivar es la única escritura directa
+- **WHEN** el usuario usa la acción Archivar
+- **THEN** el único cambio en `openspec/` es el que produce el propio comando `openspec archive`, ejecutado por el mod vía `exec`
+
+#### Scenario: Sincronizar nunca escribe desde el mod
+- **WHEN** el usuario usa la acción Sincronizar specs
+- **THEN** el mod no escribe ningún archivo bajo `openspec/specs/`; la escritura, si ocurre, la hace el agente en la pestaña abierta
 
 ### Requirement: Publicación para herdr.dev/mods
 El repositorio SHALL estar publicado como repo público de GitHub con el topic `herdr-mod`. En su raíz SHALL incluir un `RECIPE.md` con las secciones que pide la guía de Herdr (título con descripción y preview, What you see, How it behaves, Built from, Watch out, Done when) y un `preview.png` con una captura del panel. El `RECIPE.md` SHALL declarar que el mod ejecuta programas (`node` vía `exec`) y que lee carpetas de proyecto fuera de su propia carpeta.
