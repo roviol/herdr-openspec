@@ -4,6 +4,7 @@ Mod de **herdr-app** (la app de escritorio de Herdr) que agrega un panel nativo 
 
 - **Vista Activo**: muestra el change activo con su barra de progreso y las tareas de `tasks.md` agrupadas por sección. Cada tarea aparece como completada (✓) o pendiente (○), y la siguiente pendiente se resalta (▶). Al abrir un change, la lista se desplaza hasta esa tarea.
 - **Vista Panorama**: muestra todos los changes que no están archivados, con las tareas completadas sobre el total, el porcentaje, una barra y su estado (en curso, sin iniciar, listo para archivar o sin tareas). Arriba aparece el total general. Al hacer clic en un change, se abre en la vista Activo.
+- **Archivar**: en Activo o Panorama, elige si quieres sincronizar las specs al archivar. La operación corre en segundo plano y muestra un toast con el resultado, sin abrir un chat.
 - Sigue al **pane o space enfocado**. Si el foco está en el propio panel, usa el terminal de la misma pestaña.
 - Se actualiza solo cuando cambia algo en `openspec/` (por ejemplo, cuando un agente marca una tarea). En spaces locales usa `watchFolder`; en spaces de otra máquina, revisa cada 5 s.
 - Es de solo lectura: nunca modifica nada dentro de `openspec/`.

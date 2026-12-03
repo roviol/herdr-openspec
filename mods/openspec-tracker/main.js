@@ -2,8 +2,8 @@
 // Vista "Activo" (tareas del change activo) y vista "Panorama" (avance de todos los changes).
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, InputState, Input } from "gpui-base";
-import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, props, appHome, checking, window, run, knownAgents } from "herdr";
-import { pickActive, sortForOverview, changeStatus, totals, bundleScanner, needsArchiveConfirmation, archiveConfirmationMessage, hasDeltaSpecs, deltaSpecNames } from "./model.js";
+import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, props, appHome, checking, window, run, knownAgents, notify } from "herdr";
+import { pickActive, sortForOverview, changeStatus, totals, bundleScanner, archiveConfirmationMessage, hasDeltaSpecs, deltaSpecNames } from "./model.js";
 
 const MOD = "openspec-tracker";
 const REMOTE_POLL_MS = 5000;
@@ -61,8 +61,8 @@ export default class OpenSpecTracker extends View {
     this.scroll = ScrollHandle.new();
     this.pins = readPins();
     this.scanSource = null;
-    this.busy = {}; // name -> "archiving" mientras corre una acción sobre ese change
-    this.confirmArchive = null; // name a la espera de confirmación para archivar
+    this.busy = new Set();
+    this.confirmArchive = null;
     this.actionError = null; // { name, message } del último Archivar/Sincronizar/Aplicar/Actualizar fallido
     this.updatePrompt = null; // name del change con el campo de "Actualizar" abierto
     this.updateText = ""; // texto tecleado en ese campo
@@ -95,6 +95,13 @@ export default class OpenSpecTracker extends View {
     if (key !== this.locKey) {
       this.locKey = key;
       this.loc = loc;
+      this.confirmArchive = null;
+      this.archivedGen++;
+      this.archivedData = null;
+      this.archivedLoading = false;
+      this.archivedError = null;
+      this.archivedShownName = null;
+      if (this.view === "archived") this.refreshArchived(cx);
       this.data = null;
       this.error = null;
       this.shownName = null;
@@ -235,73 +242,66 @@ export default class OpenSpecTracker extends View {
     cx.notify();
   }
 
-  // ---------- acciones: archivar y sincronizar ----------
+  archiveKey(name) {
+    return JSON.stringify([this.loc?.on ?? null, this.data?.root, name]);
+  }
 
-  // Pide confirmación si hace falta; si no, archiva directamente.
   archiveClick(name, cx) {
-    if (this.busy[name]) return;
+    const key = this.archiveKey(name);
     const change = this.changes.find((c) => c.name === name);
-    if (change && needsArchiveConfirmation(change)) {
-      this.confirmArchive = name;
-      cx.notify();
-      return;
-    }
-    this.runArchive(name, cx);
-  }
-
-  confirmArchiveYes(cx) {
-    const name = this.confirmArchive;
-    this.confirmArchive = null;
-    if (name) this.runArchive(name, cx);
-    else cx.notify();
-  }
-
-  confirmArchiveNo(cx) {
-    this.confirmArchive = null;
+    if (!change || !this.data?.root || this.busy.has(key)) return;
+    this.confirmArchive = { key, name, root: this.data.root, on: this.loc.on, hasSpecs: hasDeltaSpecs(change) };
     cx.notify();
   }
 
-  // Desde la confirmación: en vez de archivar, cancela y abre el agente de sincronización
-  // (la misma pregunta que /opsx:archive hace por consola, sin que el usuario tenga que
-  // acordarse de pulsar "Sincronizar" por su cuenta antes de "Archivar").
-  confirmArchiveSyncFirst(cx) {
-    const name = this.confirmArchive;
+  chooseArchive(sync, cx) {
+    const job = this.confirmArchive;
     this.confirmArchive = null;
-    if (name) this.requestSync(name, cx);
-    else cx.notify();
-  }
-
-  runArchive(name, cx) {
-    if (this.busy[name]) return;
-    this.busy = { ...this.busy, [name]: "archiving" };
-    if (this.actionError?.name === name) this.actionError = null;
     cx.notify();
-    const loc = this.loc;
+    if (sync === null || !job || job.key !== this.archiveKey(job.name) ||
+        JSON.stringify(location(this.loc)) !== this.locKey || this.busy.has(job.key)) return;
+
+    this.busy.add(job.key);
+    const args = ["archive", "--yes", "--json"];
+    if (!sync) args.push("--skip-specs");
+    args.push("--", job.name);
     cx.spawn(async (cx) => {
-      let message = null;
+      let error;
       try {
-        const r = await exec("openspec", ["archive", name, "--yes", "--json"], { cwd: loc?.cwd, on: loc?.on, timeout: 30000 });
-        if (r.code !== 0) message = (r.stderr || r.stdout || `openspec terminó con código ${r.code}`).trim().slice(0, 400);
+        const result = await exec("openspec", args, { cwd: job.root, on: job.on, timeout: 120000 });
+        if (result.code !== 0) {
+          throw new Error(result.stderr?.trim() || result.stdout?.trim() || `OpenSpec terminó con código ${result.code}`);
+        }
       } catch (e) {
-        message = String(e?.message ?? e);
+        error = String(e?.message || e).replace(/\s+/g, " ").slice(0, 180);
+      } finally {
+        this.busy.delete(job.key);
       }
-      const { [name]: _drop, ...rest } = this.busy;
-      this.busy = rest;
-      if (message) {
-        this.actionError = { name, message };
-      } else {
-        this.actionError = null;
-        if (this.shownName === name) this.shownName = null;
+
+      const current = job.key === this.archiveKey(job.name) &&
+        JSON.stringify(location(this.loc)) === this.locKey;
+      const project = job.on ? `${job.on} · ${job.root}` : job.root;
+      let body = "Archivado sin sincronizar";
+      if (sync) body = job.hasSpecs ? "Sincronizado y archivado" : "Archivado (sin specs que sincronizar)";
+      notify({
+        title: current ? job.name : `${job.name} · ${project}`,
+        body: error ? `No se pudo archivar. ${error}` : body,
+        level: error ? "error" : "success",
+      });
+      if (!error && current) {
+        if (this.shownName === job.name) this.shownName = null;
+        this.archivedGen++;
+        this.archivedData = null;
+        this.archivedLoading = false;
+        this.archivedError = null;
+        if (this.view === "archived") this.refreshArchived(cx);
         this.refresh(cx);
       }
       cx.notify();
     });
   }
 
-  // Resuelve qué agente instalado usar (igual que el mod "new-menu") y abre una pestaña nueva
-  // con esa tarea como primer mensaje ("task" en tab.new es el argv del agente; sin argv no
-  // llega a nadie). Usado por Sincronizar, Aplicar y Actualizar: el mod nunca edita artefactos
-  // ni specs por sí mismo, siempre delega en una pestaña de agente nueva.
+  // Aplicar y Actualizar delegan el trabajo en una pestaña de agente.
   openAgentTab(name, task, slashLabel, cx) {
     const loc = this.loc;
     if (!loc?.cwd) return;
@@ -322,11 +322,6 @@ export default class OpenSpecTracker extends View {
       }
       cx.notify();
     });
-  }
-
-  // Abre una pestaña de agente con la tarea de sincronizar: el mod nunca escribe specs.
-  requestSync(name, cx) {
-    this.openAgentTab(name, `/opsx:sync ${name}`, "/opsx:sync", cx);
   }
 
   // Abre una pestaña de agente con la tarea de retomar la implementación: el mod nunca
@@ -579,32 +574,29 @@ export default class OpenSpecTracker extends View {
       .child(v_flex().id(id).absolute().inset_0().overflow_y_scroll().track_scroll(scroll).px(8).pb(10).children(rows));
   }
 
-  // Controles de Archivar/Sincronizar para un change, más la confirmación inline y el error de
+  // Controles de Aplicar y Archivar para un change, más la confirmación inline y el error de
   // la última acción fallida sobre ese mismo change. Usado en Panorama y en el header de Activo.
   actionRow(t, c, { stop } = {}) {
-    const busy = this.busy[c.name];
+    const busy = this.busy.has(this.archiveKey(c.name));
     const btn = (id, label, color, tooltip, onClick) =>
       div().id(id).h(20).px(6).flex().flex_none().items_center().justify_center().rounded(5).text_size(11)
         .cursor_pointer().text_color(busy ? t.dim : color).tooltip(tooltip)
         .when(!busy, (e) => e.hover((s) => s.bg(t.hover)))
         .on_click((e, cx) => { if (stop) cx.stop_propagation(); if (!busy) onClick(cx); })
-        .child(busy ? "…" : label);
+        .child(busy && label === "Archivar" ? "Archivando…" : label);
 
-    if (this.confirmArchive === c.name) {
+    if (this.confirmArchive?.key === this.archiveKey(c.name)) {
       const row = h_flex().gap(6).items_center()
-        .child(btn(`ost-confirm-yes-${c.name}`, "Confirmar", t.blocked, "Archivar de todas formas", (cx) => this.confirmArchiveYes(cx)));
-      if (hasDeltaSpecs(c)) {
-        row.child(btn(`ost-confirm-sync-${c.name}`, "Sincronizar primero", t.accent, "Cancelar el archivado y abrir un agente con /opsx:sync", (cx) => this.confirmArchiveSyncFirst(cx)));
-      }
-      row.child(btn(`ost-confirm-no-${c.name}`, "Cancelar", t.dim, "No archivar", (cx) => this.confirmArchiveNo(cx)));
+        .child(btn(`ost-confirm-yes-${c.name}`, "Sí", t.accent, "Sincronizar y archivar", (cx) => this.chooseArchive(true, cx)))
+        .child(btn(`ost-confirm-no-${c.name}`, "No", t.foreground, "Archivar sin sincronizar", (cx) => this.chooseArchive(false, cx)))
+        .child(btn(`ost-confirm-cancel-${c.name}`, "Cancelar", t.dim, "No archivar", (cx) => this.chooseArchive(null, cx)));
       return v_flex().id(`ost-confirm-${c.name}`).flex_none().gap(4).text_size(11)
         .child(div().text_color(t.blocked).child(archiveConfirmationMessage(c)))
         .child(row);
     }
     const row = h_flex().id(`ost-actions-${c.name}`).flex_none().gap(4).items_center()
       .child(btn(`ost-apply-${c.name}`, "Aplicar", t.accent, "Abrir un agente con /opsx:apply para retomar la implementación", (cx) => this.requestApply(c.name, cx)))
-      .child(btn(`ost-archive-${c.name}`, "Archivar", t.foreground, "Archivar este change (openspec archive)", (cx) => this.archiveClick(c.name, cx)))
-      .child(btn(`ost-sync-${c.name}`, "Sincronizar", t.foreground, "Abrir un agente con /opsx:sync para fusionar las specs", (cx) => this.requestSync(c.name, cx)));
+      .child(btn(`ost-archive-${c.name}`, "Archivar", t.foreground, "Archivar este change (openspec archive)", (cx) => this.archiveClick(c.name, cx)));
     if (this.actionError?.name === c.name) {
       return v_flex().gap(2)
         .child(row)

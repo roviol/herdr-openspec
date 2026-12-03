@@ -50,23 +50,16 @@ export function deltaSpecNames(change) {
   return Array.isArray(specs) ? specs : [];
 }
 
-/** Hace falta confirmar antes de archivar: hay tareas pendientes o specs por sincronizar. */
-export function needsArchiveConfirmation(change) {
-  return hasPendingTasks(change) || hasDeltaSpecs(change);
-}
-
 /** Mensaje de confirmación con la cantidad de tareas pendientes. */
 export function pendingTasksMessage(change) {
   const pending = Math.max((change?.total ?? 0) - (change?.done ?? 0), 0);
   return `${pending} tarea${pending === 1 ? '' : 's'} pendiente${pending === 1 ? '' : 's'}`;
 }
 
-/** Mensaje completo de confirmación: tareas pendientes y/o aviso de sincronización de specs. */
+/** Pregunta de archivado y aviso si quedan tareas pendientes. */
 export function archiveConfirmationMessage(change) {
-  const parts = [];
-  if (hasPendingTasks(change)) parts.push(`¿Archivar con ${pendingTasksMessage(change)}?`);
-  if (hasDeltaSpecs(change)) parts.push('Archivar sincronizará sus specs automáticamente.');
-  return parts.join(' ') || '¿Archivar este change?';
+  const question = '¿Sincronizar las specs al archivar este change?';
+  return hasPendingTasks(change) ? `${question} Hay ${pendingTasksMessage(change)}.` : question;
 }
 
 /** Totales agregados de una lista de changes. */
