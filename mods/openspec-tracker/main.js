@@ -655,7 +655,7 @@ export default class OpenSpecTracker extends View {
         .child(this.contextToggleBar(t, c));
       return v_flex().flex_1().min_h(0)
         .child(head)
-        .child(h_flex().flex_1().min_h(0)
+        .child(h_flex().flex_1().min_h(0).items_stretch()
           .child(body)
           .when(this.contextOpen, (e) => e.child(this.contextPanel(t, c))));
     }
@@ -696,7 +696,7 @@ export default class OpenSpecTracker extends View {
       .child(this.scrollArea("ost-tasks", rows))
       .child(this.contextToggleBar(t, c));
     return v_flex().flex_1().min_h(0).child(head).child(div().h(1).flex_none().bg(t.border))
-      .child(h_flex().flex_1().min_h(0)
+      .child(h_flex().flex_1().min_h(0).items_stretch()
         .child(body)
         .when(this.contextOpen, (e) => e.child(this.contextPanel(t, c))));
   }
